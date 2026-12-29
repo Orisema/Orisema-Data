@@ -1,6 +1,6 @@
 # Orisema Data roadmap (formerly RustDB)
 
-No promised dates. Checked items below reflect documented RustDB v0.2 capabilities, not independently rerun tests.
+No promised dates. Checked items below track implemented work. See the [release checklist](release-checklist.md) for separate release gates.
 
 ## Existing RustDB v0.2
 - [x] PostgreSQL connection manager and tests.
@@ -9,11 +9,11 @@ No promised dates. Checked items below reflect documented RustDB v0.2 capabiliti
 - [x] Encrypted stored credentials, local Compose and CI.
 - [ ] Authentication, users, RBAC and audit.
 
-## Phase 0 — Rebranding (first)
+## Phase 0 — Rebranding (complete)
 - [x] Introduce Orisema Data project identity and migration plan in documentation.
 - [x] Rename Rust package identifiers and server binary, retaining legacy directory and environment variable names.
 - [x] Update frontend HTML title and package metadata.
-- [ ] Verify remaining visible branding and publishing metadata.
+- [x] Verify workbench branding, CSV filenames, package metadata and GitHub publishing guidance.
 - [x] Migrate primary repository to GitHub `Orisema/Orisema-Data`.
 
 ## Phase 1 — Security for shared use

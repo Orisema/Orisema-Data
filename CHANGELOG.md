@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Display Orisema Data in the workbench header. New CSV downloads use
+  `orisema-data-<timestamp>.csv`. Update scripts that match `rustdb-*.csv`.
+  Existing files, CSV content and browser workbench data are unchanged.
+- Align contribution, private reporting and publishing guidance with GitHub.
+
 ## 0.2.0 — 2026-08-31
 
 - Added persistent SQL tabs and connection-specific drafts in browser storage.

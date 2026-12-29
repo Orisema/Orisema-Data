@@ -15,7 +15,7 @@ The repository has moved to GitHub. Runtime identifiers are not yet fully rename
 
 1. **Documentation and identity (completed):** introduce the Orisema Data name while explicitly retaining existing RustDB runtime identifiers and operational instructions.
 2. **Compatibility contract:** inventory every public/operational identifier; choose aliases/deprecation strategy and test migration of an existing installation with saved encrypted connections.
-3. **Code rename (completed for packages/binary/frontend metadata):** Rust packages and server binary now use Orisema Data names. Source directory names remain legacy for compatibility; UI branding should be verified separately.
+3. **Code rename (completed for packages/binary/frontend metadata):** Rust packages and server binary now use Orisema Data names. Source directory names remain legacy for compatibility. The heading and browser title use Orisema Data. CSV downloads use `orisema-data-` while the browser storage key `rustdb.workbench.v1` and Monaco action ID `rustdb-run` remain stable.
 4. **Runtime transition:** introduce new environment variable names with fallback, document precedence; migrate Compose names/images/volumes only with tested, explicit data-preservation instructions. Never silently create a new empty configuration database in place of existing data.
 5. **Repository location (completed):** GitHub `Orisema/Orisema-Data` is primary; retain GitLab as historical origin.
 6. **Security gate:** authentication, RBAC and audit before shared/remote management.
@@ -32,4 +32,4 @@ The repository has moved to GitHub. Runtime identifiers are not yet fully rename
 - [ ] Public routes and configuration names are backward compatible or have a documented migration.
 - [ ] No credentials in logs, source or artifacts.
 - [x] GitHub Actions CI passed for Rust package rename (PR #3).
-- [ ] Verify any retained GitLab CI independently before relying on it.
+- [ ] Check GitHub Actions and the [release checklist](release-checklist.md) before tagging.

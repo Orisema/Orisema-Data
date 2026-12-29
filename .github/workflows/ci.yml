@@ -69,9 +69,22 @@ jobs:
       - run: npm run build
 
   container:
+    timeout-minutes: 40
     name: Container build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Build runtime image (no push)
         run: docker build --tag orisema-data:ci --file Dockerfile .
+      - name: Check out the RustDB 0.2.0 baseline
+        uses: actions/checkout@v4
+        with:
+          ref: 82fae3532482214f5d116547c67aac657600d251
+          path: legacy
+          persist-credentials: false
+      - name: Build legacy server (no push)
+        run: docker build --tag rustdb:legacy legacy
+      - name: Rehearse upgrade, backup and recovery
+        run: |
+          docker pull postgres:17
+          python3 scripts/check-upgrade.py rustdb:legacy orisema-data:ci

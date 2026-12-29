@@ -12,7 +12,7 @@ Orisema Data is an experimental, single-operator application. **Do not publish a
 - [ ] Verify saved encrypted connections can still be opened after upgrade.
 - [ ] Check `.env` and logs for secret exposure; ensure no credentials are committed.
 - [ ] Verify documentation, license (AGPL-3.0-only), changelog and version number match the tag.
-- [ ] Document the known limitations: PostgreSQL-only, local/single operator, no authentication/RBAC/audit.
+- [ ] Document the known limitations: PostgreSQL-only, local/single operator, local login only, no general RBAC/audit.
 - [ ] Publish release notes with a migration warning: `RUSTDB_*` variables, Compose service, image and volume names remain legacy-compatible.
 
 ## Scope of CI

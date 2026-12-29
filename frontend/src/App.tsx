@@ -246,7 +246,7 @@ function Workspace({
     </>
   );
 }
-export default function App() {
+export default function App({ logout }: { logout?: () => void } = {}) {
   const connections = useQuery({
     queryKey: ["connections"], queryFn: () => api<Connection[]>("/connections"),
   });
@@ -330,6 +330,7 @@ export default function App() {
           <span className="version">v0.2</span>
         </div>
         <div className="connection-controls">
+          {logout && <button onClick={logout}>Sair</button>}
           <button
             aria-label="Alternar tema"
             onClick={() => setWorkbench((state) => ({

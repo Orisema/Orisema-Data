@@ -1,8 +1,17 @@
 # REST API v1
 
 Base path: `/api/v1`. JSON requests need `Content-Type: application/json`.
-Host and browser Origin must match the configured local addresses or `RUSTDB_CORS_ORIGIN`.
-This is not an authentication mechanism.
+Use [local HTTPS](local-access.md). Keep cookies across calls. Send an exact Origin and
+`X-CSRF-Token` with every mutation including login and logout. Only the operator can use data routes.
+Missing or expired sessions return 401, denied actions 403 and throttled attempts 429.
+
+| Method | Path | Contract |
+|---|---|---|
+| GET | `/auth/setup` | Installation marker as `ready` |
+| GET | `/auth/csrf` | Single-use pre-login cookie and `csrf` |
+| POST | `/auth/login` | JSON username and password. Returns session cookie, new `csrf` and `admin` |
+| GET | `/auth/session` | Current `csrf` and `admin`. Does not extend idle timeout |
+| POST | `/auth/logout` | Revoke and expire session cookie (204) |
 
 | Method | Path | Response |
 |---|---|---|

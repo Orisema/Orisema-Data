@@ -7,3 +7,6 @@
 !.env.example
 *.log
 *.tsbuildinfo
+
+.tls/
+*.pem

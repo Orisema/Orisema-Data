@@ -14,25 +14,24 @@ pub struct BrowserPolicy {
 impl BrowserPolicy {
     pub fn new(origin: &str, port: u16) -> Result<Self, Box<dyn std::error::Error>> {
         let uri: axum::http::Uri = origin.parse()?;
-        if !matches!(uri.scheme_str(), Some("http" | "https"))
+        if !matches!(uri.scheme_str(), Some("https"))
             || uri.authority().is_none()
             || uri.path() != "/"
             || uri.query().is_some()
             || origin.ends_with('/')
             || uri.authority().is_some_and(|a| a.as_str().contains('@'))
         {
-            return Err("RUSTDB_CORS_ORIGIN must be an exact HTTP(S) origin".into());
+            return Err("RUSTDB_CORS_ORIGIN must be an exact HTTPS origin".into());
         }
-        let mut hosts = vec![
-            format!("127.0.0.1:{port}"),
+        let hosts = vec![
             format!("localhost:{port}"),
+            format!("127.0.0.1:{port}"),
             format!("[::1]:{port}"),
         ];
-        let mut origins: Vec<String> = hosts.iter().map(|host| format!("http://{host}")).collect();
-        if let Some(authority) = uri.authority() {
-            hosts.push(authority.to_string());
+        if !hosts.iter().any(|host| origin == format!("https://{host}")) {
+            return Err("Expected local HTTPS origin".into());
         }
-        origins.push(origin.to_owned());
+        let origins = vec![origin.to_owned()];
         Ok(Self { hosts, origins })
     }
 }
@@ -46,12 +45,19 @@ pub async fn protect(
         .headers()
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
+        .or_else(|| request.uri().authority().map(|a| a.as_str()))
         .unwrap_or_default();
     let origin = request.headers().get(header::ORIGIN);
-    if !policy
-        .hosts
-        .iter()
-        .any(|allowed| allowed.eq_ignore_ascii_case(host))
+    if request.headers().get_all(header::ORIGIN).iter().count() > 1
+        || (!matches!(
+            *request.method(),
+            axum::http::Method::GET | axum::http::Method::HEAD
+        ) && origin.is_none())
+        || origin.is_some_and(|o| o.as_bytes() != format!("https://{host}").as_bytes())
+        || !policy
+            .hosts
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(host))
         || origin.is_some_and(|o| {
             !policy
                 .origins
@@ -114,7 +120,7 @@ mod tests {
         let app = axum::Router::new()
             .route("/", axum::routing::get(|| async { "ok" }))
             .layer(axum::middleware::from_fn_with_state(
-                Arc::new(BrowserPolicy::new("http://localhost:5173", 8080)?),
+                Arc::new(BrowserPolicy::new("https://localhost:8080", 8080)?),
                 protect,
             ));
         for (host, origin, status) in [
@@ -124,7 +130,7 @@ mod tests {
                 StatusCode::FORBIDDEN,
             ),
             ("localhost:8080", "http://evil.test", StatusCode::FORBIDDEN),
-            ("localhost:8080", "http://localhost:5173", StatusCode::OK),
+            ("localhost:8080", "https://localhost:8080", StatusCode::OK),
         ] {
             let response = app
                 .clone()

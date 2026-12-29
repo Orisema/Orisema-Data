@@ -26,5 +26,5 @@ primary repository. The default branch is `main`. The GitLab project
    single-operator limitations in the release description. Obtain maintainer
    approval before tagging or publishing a GitHub release.
 
-The application lacks authentication, RBAC and an audit trail. Keep it on a
+The application has local login but lacks general RBAC and a full audit trail. Keep it on a
 trusted workstation and never advertise it for shared or public deployments.

@@ -1,9 +1,9 @@
 # Security policy
 
 Orisema Data v0.2 is an experimental, single-operator local application. It is **not
-production-ready** and has no HTTP authentication, RBAC or general audit trail.
+production-ready** and lacks general RBAC and a full audit trail.
 [Local bootstrap](docs/admin-init.md) stores the first administrator and one event.
-It does not restrict HTTP access. Protect internal database access and backups,
+Read [local HTTPS access](docs/local-access.md) before upgrading. Protect internal database access and backups,
 which now also contain password hashes.
 
 ## Reporting vulnerabilities
@@ -19,9 +19,7 @@ No security email address or response SLA has been established.
 
 ## Deployment boundary
 
-- Bind to loopback. Never expose Orisema Data directly to the Internet. CORS and Host/Origin
-  validation are defense in depth, not authentication. Any local process able to reach
-  this service can operate its saved connections.
+- Bind to loopback. Never expose Orisema Data directly to the Internet. Use a dedicated browser profile. Protect the TLS key, internal database, and workstation. The local operator controls the entire inventory.
 - Do not use privileged accounts or connect to production databases in this MVP.
   A user of Orisema Data can choose target hosts and ports: access to Orisema Data is access to
   the server's network. Use firewall/egress restrictions and a trusted workstation.

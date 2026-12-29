@@ -3,7 +3,9 @@
 ## Unreleased
 
 - Add local administrator storage and the one-time interactive
-  `orisema-data-server admin init` command. HTTP access remains unauthenticated.
+  `orisema-data-server admin init` command.
+- Require local HTTPS, authenticated sessions and CSRF protection. Assign a separate
+  operator explicitly and configure TLS before upgrading. See [local access](docs/local-access.md).
 
 - Display Orisema Data in the workbench header. New CSV downloads use
   `orisema-data-<timestamp>.csv`. Update scripts that match `rustdb-*.csv`.

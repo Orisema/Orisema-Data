@@ -294,3 +294,155 @@ async fn postgres_api_lifecycle() -> Result<(), Box<dyn std::error::Error>> {
     pool.close().await;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "Requires disposable PostgreSQL"]
+async fn https_login_contract() -> Result<(), Box<dyn std::error::Error>> {
+    use axum::http::header::SET_COOKIE;
+    let url = std::env::var("RUSTDB_TEST_DATABASE_URL")?;
+    let root = sqlx::PgPool::connect(&url).await?;
+    let schema = format!("login_{}", uuid::Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&root)
+        .await?;
+    let pool = sqlx::PgPool::connect_with(
+        url.parse::<sqlx::postgres::PgConnectOptions>()?
+            .options([("search_path", schema.as_str())]),
+    )
+    .await?;
+    sqlx::migrate!("../../migrations").run(&pool).await?;
+    let password = "a unique test phrase for login";
+    let phc = crate::admin::password_hash("alice", password, password)?;
+    sqlx::query(
+        "INSERT INTO local_accounts(id,username,password_phc,is_admin) VALUES ($1,'alice',$2,true)",
+    )
+    .bind(uuid::Uuid::new_v4())
+    .bind(phc)
+    .execute(&pool)
+    .await?;
+    sqlx::query("UPDATE installation_state SET initialized_at=now()")
+        .execute(&pool)
+        .await?;
+    let service = Arc::new(Service {
+        repository: Repository(pool.clone()),
+        credentials: Credentials::new(&STANDARD.encode([8; 32]))?,
+        driver: Arc::new(PostgresDriver {
+            connect_timeout: Duration::from_secs(2),
+            query_timeout: Duration::from_secs(2),
+        }),
+        active_queries: Default::default(),
+    });
+    let app = crate::auth::router(service, 50).await?;
+    let send = |method: &str, path: &str, cookie: &str, csrf: &str, body: Value| {
+        app.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("cookie", cookie)
+                .header("X-CSRF-Token", csrf)
+                .header("Content-Type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+    };
+    let mut previous = String::new();
+    for (user, pass, status) in [
+        ("unknown", password, 401),
+        ("alice", "wrong", 401),
+        ("alice", password, 200),
+        ("alice", password, 200),
+        ("unknown", password, 401),
+        ("unknown", password, 401),
+        ("unknown", password, 401),
+        ("unknown", password, 401),
+        ("unknown", password, 429),
+    ] {
+        let pre = send("GET", "/auth/csrf", "", "", Value::Null).await?;
+        let cookie = pre.headers()[SET_COOKIE]
+            .to_str()?
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string();
+        let body: Value = serde_json::from_slice(&to_bytes(pre.into_body(), 4096).await?)?;
+        let token = body["csrf"].as_str().unwrap();
+        let cookie = if previous.is_empty() {
+            cookie
+        } else {
+            format!("{cookie}; {previous}")
+        };
+        let login = |csrf: &str| {
+            send(
+                "POST",
+                "/auth/login",
+                &cookie,
+                csrf,
+                json!({"username":user,"password":pass}),
+            )
+        };
+        assert_eq!(login("wrong").await?.status(), 403);
+        let response = login(token).await?;
+        assert_eq!(response.status(), status);
+        assert_eq!(login(token).await?.status(), 403);
+        if status != 200 {
+            continue;
+        }
+        let cookies = response.headers().get_all(SET_COOKIE);
+        assert_eq!(cookies.iter().count(), 2);
+        let session = cookies
+            .iter()
+            .find_map(|v| {
+                v.to_str()
+                    .ok()
+                    .filter(|s| s.starts_with("__Host-orisema_session="))
+            })
+            .unwrap();
+        assert!(
+            session.contains("Secure; HttpOnly; SameSite=Strict") && !session.contains("Domain")
+        );
+        let session = session.split(';').next().unwrap().to_string();
+        let body: Value = serde_json::from_slice(&to_bytes(response.into_body(), 4096).await?)?;
+        let fresh = body["csrf"].as_str().unwrap();
+        assert_ne!(token, fresh);
+        if previous.is_empty() {
+            previous = session;
+            continue;
+        }
+        assert_ne!(previous, session);
+        assert_eq!(
+            send("GET", "/auth/session", &previous, "", Value::Null)
+                .await?
+                .status(),
+            401
+        );
+        assert_eq!(
+            send("GET", "/connections", &session, "", Value::Null)
+                .await?
+                .status(),
+            403
+        );
+        assert_eq!(
+            send("POST", "/auth/logout", &session, token, Value::Null)
+                .await?
+                .status(),
+            403
+        );
+        assert_eq!(
+            send("POST", "/auth/logout", &session, fresh, Value::Null)
+                .await?
+                .status(),
+            204
+        );
+        assert_eq!(
+            send("GET", "/auth/session", &session, "", Value::Null)
+                .await?
+                .status(),
+            401
+        );
+    }
+    pool.close().await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&root)
+        .await?;
+    Ok(())
+}

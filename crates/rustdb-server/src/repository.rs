@@ -5,6 +5,7 @@ use crate::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub struct Repository(pub PgPool);
 impl Repository {
     pub async fn list(&self) -> Result<Vec<ConnectionRecord>, AppError> {

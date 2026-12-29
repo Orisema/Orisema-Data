@@ -4,7 +4,7 @@
 
 Orisema Data is an open source, Rust-powered web database management and SQL client. This project is the continuation of **RustDB**, preserving its Git history and existing implementation.
 
-> **Status:** experimental, single-operator local application. **No HTTP authentication, RBAC or general audit trail. Do not expose to the Internet or use production credentials.** See [SECURITY.md](SECURITY.md).
+> **Status:** experimental, single-operator local application. **Local HTTPS login only. No general RBAC or audit trail. Do not expose to the Internet or use production credentials.** See [SECURITY.md](SECURITY.md).
 
 ## Current capabilities (implemented in RustDB v0.2)
 
@@ -28,19 +28,23 @@ Orisema Data is an open source, Rust-powered web database management and SQL cli
 
 ## Quick start (legacy names retained)
 
-Requires Git, Node.js 24 for configuration generation, and Docker Compose or Podman with a Compose provider.
+Requires Git, OpenSSL, Node.js 24 for configuration generation, and Docker Compose or Podman with a Compose provider.
 
 ```sh
 git clone https://github.com/Orisema/Orisema-Data.git
 cd Orisema-Data
 node scripts/init-env.mjs
+sh scripts/init-tls.sh
 podman compose up -d --build
+podman compose exec rustdb orisema-data-server admin init
+# Only if this operator should control ALL current and future connections
+podman compose exec rustdb orisema-data-server operator init-all
 # Or: docker compose up -d --build
 ```
 
-Open `http://localhost:8080` **on the trusted local workstation only**. The internal PostgreSQL service stores encrypted connection configuration; connect to a separate target database. Never expose the web service or the target database publicly. Keep the encryption key backed up securely.
+Verify and trust the [local certificate](docs/local-access.md) before entering credentials. Open `https://localhost:8080` **on the trusted local workstation only**. The internal PostgreSQL service stores encrypted connection configuration; connect to a separate target database. Never expose the web service or the target database publicly. Keep the encryption key backed up securely.
 
-Existing `RUSTDB_*` configuration and Compose persistence remain unchanged; see `.env.example` for required settings.
+Upgrading requires new TLS settings and an HTTPS origin. Preserve the original database volume and encryption key. See [upgrade safety](docs/upgrade-safety.md).
 
 ## Migration strategy
 
@@ -52,8 +56,7 @@ See [docs/rebranding.md](docs/rebranding.md), [docs/roadmap.md](docs/roadmap.md)
 
 ## Security and contributing
 
-[Local administrator initialization](docs/admin-init.md) is optional during Phase 1.1-A.
-Creating the account does not protect the API or enable login.
+Complete [administrator initialization](docs/admin-init.md) before assigning [local operator access](docs/local-access.md).
 
 [Phase 1 security RFC](docs/rfcs/0001-phase-1-security.md) is a proposal. Keep the current installation local and single-operator.
 

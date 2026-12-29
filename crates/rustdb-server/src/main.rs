@@ -1,5 +1,6 @@
 mod admin;
 mod api;
+mod auth;
 mod config;
 mod crypto;
 mod error;
@@ -19,20 +20,31 @@ async fn main() {
     dotenvy::dotenv().ok();
     let mut args = std::env::args_os().skip(1);
     if let Some(command) = args.next() {
-        if command != "admin"
-            || args.next().as_deref() != Some(std::ffi::OsStr::new("init"))
+        if command == "passwd" && args.next().is_none() {
+            if let Err(error) = admin::change().await {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        let operator = command == "operator";
+        if (!operator && command != "admin")
+            || args.next().as_deref()
+                != Some(std::ffi::OsStr::new(if operator {
+                    "init-all"
+                } else {
+                    "init"
+                }))
             || args.next().is_some()
         {
-            eprintln!("Usage: orisema-data-server [admin init]");
+            eprintln!("Usage: orisema-data-server [admin init | operator init-all | passwd]");
             std::process::exit(2);
         }
-        if let Err(error) = admin::init().await {
+        if let Err(error) = admin::init(operator).await {
             eprintln!("{error}");
             std::process::exit(1);
         }
-        println!(
-            "Administrator initialized. HTTP access remains unauthenticated in this milestone."
-        );
+        println!("Local account initialized.");
         return;
     }
     tracing_subscriber::fmt()
@@ -69,36 +81,38 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }),
         active_queries: service::ActiveQueries::default(),
     });
-    let cors = tower_http::cors::CorsLayer::new()
-        .allow_origin(config.cors_origin.parse::<axum::http::HeaderValue>()?)
-        .allow_methods([
-            axum::http::Method::GET,
-            axum::http::Method::POST,
-            axum::http::Method::PUT,
-            axum::http::Method::DELETE,
-        ])
-        .allow_headers([axum::http::header::CONTENT_TYPE]);
     let browser_policy = Arc::new(http::BrowserPolicy::new(
         &config.cors_origin,
         config.bind.port(),
     )?);
+    let protected = auth::router(service, config.max_rows).await?;
     let app = axum::Router::new()
-        .nest("/api/v1", api::router(service, config.max_rows))
+        .nest("/api/v1", protected)
         .fallback_service(tower_http::services::ServeDir::new(
             std::env::var("RUSTDB_STATIC_DIR").unwrap_or_else(|_| "frontend/dist".into()),
         ))
-        .layer(cors)
         .layer(tower::limit::ConcurrencyLimitLayer::new(16))
         .layer(axum::middleware::from_fn_with_state(
             browser_policy,
             http::protect,
         ));
-    let listener = tokio::net::TcpListener::bind(config.bind).await?;
-    tracing::info!(address = %config.bind, "Orisema Data listening");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            tokio::signal::ctrl_c().await.ok();
-        })
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .ok();
+    let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(
+        std::env::var("RUSTDB_TLS_CERT_FILE")?,
+        std::env::var("RUSTDB_TLS_KEY_FILE")?,
+    )
+    .await?;
+    let handle = axum_server::Handle::new();
+    let shutdown = handle.clone();
+    tokio::spawn(async move {
+        tokio::signal::ctrl_c().await.ok();
+        shutdown.graceful_shutdown(Some(Duration::from_secs(30)));
+    });
+    axum_server::bind_rustls(config.bind, tls)
+        .handle(handle)
+        .serve(app.into_make_service())
         .await?;
     Ok(())
 }

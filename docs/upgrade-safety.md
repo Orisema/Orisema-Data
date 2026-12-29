@@ -1,6 +1,6 @@
 # Upgrade safety and compatibility
 
-Orisema Data v0.2 continues RustDB. This is a **local, single-operator** application without authentication, RBAC or an audit trail. Never expose it to the Internet.
+Orisema Data v0.2 continues RustDB. This is a **local, single-operator** application with HTTPS login and no general RBAC or audit trail. Never expose it to the Internet.
 
 ## Current compatibility contract
 
@@ -20,8 +20,8 @@ Orisema Data v0.2 continues RustDB. This is a **local, single-operator** applica
 1. **Back up the internal PostgreSQL database** using your established PostgreSQL backup procedure, and verify the backup is restorable. Preserve the `RUSTDB_ENCRYPTION_KEY` separately in a secure location: existing encrypted connection passwords require the original key.
 2. Record the current Compose project name, volume name, `.env` values and image tag before changing anything.
 3. Keep the existing `.env`, Compose service names, database names and volume mapping. Do not regenerate the encryption key and do not run `docker compose down -v` or `podman compose down -v`.
-4. Build and test the new image in a disposable environment **before** updating an existing installation. Run `docker compose config` or `podman compose config` to inspect the effective configuration without sharing its secrets.
-5. Apply the update only after validating the backup and the expected volume mapping. Check the health endpoint and confirm existing saved connections still decrypt.
+4. Follow [local access](local-access.md) to provision TLS and update the origin without replacing the existing key. Build and test the new image in a disposable environment **before** updating an existing installation. Run `docker compose config` or `podman compose config` to inspect the effective configuration without sharing its secrets.
+5. Apply the update only after validating the backup and the expected volume mapping. Initialize missing accounts locally. Check the HTTPS health endpoint and confirm existing saved connections still decrypt.
 6. If validation fails, stop and restore using the tested backup and the original encryption key. **Do not assume that downgrading the image will reverse database migrations.**
 
 ## Deferred migrations
@@ -36,7 +36,7 @@ The container job runs this test on pull requests and pushes to `main`. It build
 the candidate first, then checks out the pre-rename RustDB server at
 `82fae3532482214f5d116547c67aac657600d251`. Keep this reference fixed when
 updating the candidate. The legacy database has migrations 0001 and 0002. The candidate adds
-[local administrator storage](admin-init.md) in migration 0003.
+[local administrator storage](admin-init.md) in migration 0003 and the explicit inventory assignment in 0004. The rehearsal initializes synthetic accounts via a pseudo-terminal and verifies encrypted connections over authenticated HTTPS.
 
 To reproduce from the repository root on Linux, use Python 3.9+, Git and Docker
 or Podman. Start with a clean checkout. Choose unused local image tags.

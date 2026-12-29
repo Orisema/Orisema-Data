@@ -1,6 +1,7 @@
 //! One local process. Restart invalidates every challenge and session.
 use crate::{
     admin, api,
+    error::AppError,
     service::{ActiveQueries, Service},
 };
 use argon2::{Argon2, PasswordHash, PasswordVerifier};
@@ -20,7 +21,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::{Mutex, Semaphore, watch};
+use tokio::sync::{Mutex, RwLock, Semaphore, watch};
 use tower::ServiceExt;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
@@ -148,11 +149,21 @@ struct Session {
     app: Router,
     queries: ActiveQueries,
     deadline: watch::Sender<Option<Instant>>,
+    commits: Arc<RwLock<()>>,
 }
 impl Session {
     fn revoke(&self) {
         self.deadline.send_replace(None);
         self.queries.stop();
+    }
+    // Never wait for PostgreSQL while holding the global session store.
+    async fn drain_commits(&self) {
+        drop(self.commits.write().await);
+    }
+
+    async fn revoke_and_wait(&self) {
+        self.revoke();
+        self.drain_commits().await;
     }
     async fn cancelled(&self) {
         let mut changes = self.deadline.subscribe();
@@ -179,6 +190,7 @@ pub struct WritePermit {
     id: Uuid,
     credential: Key,
     valid_until: watch::Receiver<Option<Instant>>,
+    commits: Arc<RwLock<()>>,
 }
 impl WritePermit {
     #[cfg(test)]
@@ -187,13 +199,14 @@ impl WritePermit {
             id,
             credential: key(phc),
             valid_until,
+            commits: Default::default(),
         }
     }
 
-    pub async fn check(
+    pub async fn commit(
         &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    ) -> Result<(), crate::error::AppError> {
+        mut tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    ) -> Result<(), AppError> {
         // Serialize credential and grant changes with the inventory commit.
         let phc: Option<String> = sqlx::query_scalar(
             "SELECT a.password_phc FROM local_accounts a
@@ -203,16 +216,35 @@ impl WritePermit {
              FOR SHARE OF a,o,i",
         )
         .bind(self.id)
-        .fetch_optional(&mut **tx)
+        .fetch_optional(&mut *tx)
         .await?;
-        if phc.is_none_or(|p| key(&p) != self.credential)
-            || self
-                .valid_until
-                .borrow()
-                .is_none_or(|until| Instant::now() >= until)
-        {
-            return Err(crate::error::AppError::Unauthorized);
+        if phc.is_none_or(|p| key(&p) != self.credential) {
+            return Err(AppError::Unauthorized);
         }
+        self.finish(tx.commit()).await
+    }
+
+    async fn finish(
+        &self,
+        commit: impl Future<Output = Result<(), sqlx::Error>> + Send + 'static,
+    ) -> Result<(), AppError> {
+        // Revocation clears the deadline before draining readers. A writer
+        // admitted here owns its guard until PostgreSQL returns, even when
+        // cancellation or a disconnected client drops the request future.
+        let guard = self.commits.clone().read_owned().await;
+        if self
+            .valid_until
+            .borrow()
+            .is_none_or(|until| Instant::now() >= until)
+        {
+            return Err(AppError::Unauthorized);
+        }
+        tokio::spawn(async move {
+            let _guard = guard;
+            commit.await
+        })
+        .await
+        .map_err(|_| AppError::Internal)??;
         Ok(())
     }
 }
@@ -342,7 +374,9 @@ async fn login(State(a): Shared, h: HeaderMap, Json(input): Json<Login>) -> Repl
     let queries = service.active_queries.clone();
     let (deadline, valid_until) = watch::channel(None);
     let credential = key(&encoded);
+    let commits = Arc::new(RwLock::new(()));
     service.repository.1 = Some(WritePermit {
+        commits: commits.clone(),
         id,
         credential,
         valid_until,
@@ -350,9 +384,8 @@ async fn login(State(a): Shared, h: HeaderMap, Json(input): Json<Login>) -> Repl
     let app = api::router(Arc::new(service), a.max);
     let mut store = a.store.lock().await;
     store.attempts.remove(&name);
-    if let Some(raw) = cookie(&h, SESSION)
-        && let Some(old) = store.sessions.remove(&key(raw))
-    {
+    let replaced = cookie(&h, SESSION).and_then(|raw| store.sessions.remove(&key(raw)));
+    if let Some(old) = &replaced {
         old.revoke();
     }
     if store.sessions.len() >= 64 {
@@ -366,6 +399,7 @@ async fn login(State(a): Shared, h: HeaderMap, Json(input): Json<Login>) -> Repl
             id,
             credential,
             deadline,
+            commits,
             admin,
             created: now,
             last: now,
@@ -373,6 +407,10 @@ async fn login(State(a): Shared, h: HeaderMap, Json(input): Json<Login>) -> Repl
             queries,
         },
     );
+    drop(store);
+    if let Some(old) = replaced {
+        old.drain_commits().await;
+    }
     Ok((
         axum::response::AppendHeaders([
             (header::SET_COOKIE, set(SESSION, &raw, LIFE.as_secs())),
@@ -399,6 +437,8 @@ impl Auth {
         if current.is_none_or(|phc| key(&phc) != s.credential) {
             store.sessions.remove(&k);
             s.revoke();
+            drop(store);
+            s.drain_commits().await;
             return Err(Code::UNAUTHORIZED);
         }
         let now = Instant::now();
@@ -428,7 +468,7 @@ async fn logout(State(a): Shared, h: HeaderMap) -> Reply {
         .sessions
         .remove(&key(raw))
         .ok_or(Code::UNAUTHORIZED)?;
-    s.revoke();
+    s.revoke_and_wait().await;
     Ok((
         Code::NO_CONTENT,
         [(header::SET_COOKIE, set(SESSION, "", 0))],
@@ -520,20 +560,70 @@ mod tests {
         assert!(!store.attempts.contains_key(&name));
     }
 
+    fn session_with_permit() -> (Session, WritePermit) {
+        let now = Instant::now();
+        let (deadline, valid_until) = watch::channel(Some(now + IDLE));
+        let session = Session {
+            id: Uuid::new_v4(),
+            credential: key("test"),
+            admin: false,
+            created: now,
+            last: now,
+            app: Router::new(),
+            queries: ActiveQueries::default(),
+            deadline,
+            commits: Default::default(),
+        };
+        let permit = WritePermit {
+            id: session.id,
+            credential: session.credential,
+            valid_until,
+            commits: session.commits.clone(),
+        };
+        (session, permit)
+    }
+
+    #[tokio::test]
+    async fn logout_waits_for_authorized_commit_even_after_disconnect() {
+        let (session, permit) = session_with_permit();
+        let (resume, paused) = tokio::sync::oneshot::channel();
+        let (done, completed) = tokio::sync::oneshot::channel();
+        // Poll to the exact point after authorization. The spawned commit
+        // cannot finish until the test explicitly releases it.
+        let mut request = Box::pin(permit.finish(async move {
+            paused.await.unwrap();
+            done.send(()).unwrap();
+            Ok(())
+        }));
+        assert!(futures_util::poll!(&mut request).is_pending());
+        drop(request);
+        let mut logout = Box::pin(session.revoke_and_wait());
+        assert!(futures_util::poll!(&mut logout).is_pending());
+        assert!(session.deadline.borrow().is_none());
+        resume.send(()).unwrap();
+        logout.await;
+        completed.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn revocation_before_final_check_prevents_commit() {
+        let (session, permit) = session_with_permit();
+        let held = session.commits.write().await;
+        let mut request =
+            Box::pin(permit.finish(async { panic!("a revoked transaction must never commit") }));
+        assert!(futures_util::poll!(&mut request).is_pending());
+        let mut logout = Box::pin(session.revoke_and_wait());
+        assert!(futures_util::poll!(&mut logout).is_pending());
+        drop(held);
+        let (result, ()) = tokio::join!(request, logout);
+        assert!(matches!(result, Err(AppError::Unauthorized)));
+    }
+
     #[tokio::test]
     async fn pending_operation_observes_expiration_and_revocation() {
         for expired in [true, false] {
             let now = Instant::now();
-            let session = Session {
-                id: Uuid::new_v4(),
-                credential: key("test"),
-                admin: false,
-                created: now,
-                last: now,
-                app: Router::new(),
-                queries: ActiveQueries::default(),
-                deadline: watch::channel(Some(now + IDLE)).0,
-            };
+            let (session, _) = session_with_permit();
             let cancelled = session.cancelled();
             tokio::pin!(cancelled);
             assert!(futures_util::poll!(&mut cancelled).is_pending());
@@ -549,17 +639,8 @@ mod tests {
     }
     #[test]
     fn session_expiry_has_two_independent_bounds() {
-        let now = Instant::now();
-        let mut s = Session {
-            id: Uuid::new_v4(),
-            credential: key("phc"),
-            admin: false,
-            created: now,
-            last: now,
-            app: Router::new(),
-            queries: ActiveQueries::default(),
-            deadline: watch::channel(Some(now + IDLE)).0,
-        };
+        let (mut s, _) = session_with_permit();
+        let now = s.created;
         assert!(s.valid(now));
         assert!(!s.valid(now + IDLE));
         s.last = now + LIFE - Duration::from_secs(1);

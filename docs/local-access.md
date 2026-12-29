@@ -43,7 +43,10 @@ The penalty stays at that cap until successful login or 15 quiet minutes after t
 The whole workstation shares 30 attempts per five minutes and two Argon2 slots.
 Logout and expiration interrupt pending requests. Inventory changes recheck the
 session and lock the account and grant inside the transaction before commit.
-A commit already submitted to PostgreSQL or a target operation may have completed.
+Logout and session replacement reject new inventory commits and wait for commits
+that passed the final authorization check, even if the requesting client disconnects.
+The wait is scoped to one session. Expiration denies new authorizations but cannot
+reverse an already authorized commit. A target operation may also have completed.
 Check the outcome of interrupted writes before retrying.
 
 The HTTPS origin does not import the old HTTP browser storage. SQL history,

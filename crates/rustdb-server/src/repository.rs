@@ -8,14 +8,12 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct Repository(pub PgPool, pub Option<crate::auth::WritePermit>);
 impl Repository {
-    async fn commit(&self, mut tx: sqlx::Transaction<'_, sqlx::Postgres>) -> Result<(), AppError> {
+    async fn commit(&self, tx: sqlx::Transaction<'static, sqlx::Postgres>) -> Result<(), AppError> {
         self.1
             .as_ref()
             .ok_or(AppError::Unauthorized)?
-            .check(&mut tx)
-            .await?;
-        tx.commit().await?;
-        Ok(())
+            .commit(tx)
+            .await
     }
     pub async fn list(&self) -> Result<Vec<ConnectionRecord>, AppError> {
         Ok(

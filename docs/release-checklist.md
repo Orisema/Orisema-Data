@@ -16,7 +16,10 @@ Orisema Data is an experimental, single-operator application. **Do not publish a
 
 ## Scope of CI
 
-CI proves the Rust/frontend checks and that the Dockerfile can build. It **does not** prove database upgrade safety, container startup, a successful backup restore, or production security. These require separate hands-on verification before release.
+CI runs Rust and frontend checks, builds both images and performs a
+[disposable upgrade and restore rehearsal](upgrade-safety.md#automated-upgrade-rehearsal).
+This covers one pinned RustDB baseline and synthetic data. The installation-specific
+Compose, backup, key management and security checks above still require verification.
 
 ## Compatibility warning
 

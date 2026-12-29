@@ -52,6 +52,8 @@ See [docs/rebranding.md](docs/rebranding.md), [docs/roadmap.md](docs/roadmap.md)
 
 ## Security and contributing
 
+[Phase 1 security RFC](docs/rfcs/0001-phase-1-security.md) is a proposal. Keep the current installation local and single-operator.
+
 For release preparation, see [publishing](docs/publishing.md).
 
 Read [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [docs/architecture.md](docs/architecture.md).

@@ -17,6 +17,9 @@ No promised dates. Checked items below track implemented work. See the [release 
 - [x] Migrate primary repository to GitHub `Orisema/Orisema-Data`.
 
 ## Phase 1 — Security for shared use
+
+[Proposed security RFC](rfcs/0001-phase-1-security.md) · [Phase 1 tracker](https://github.com/Orisema/Orisema-Data/issues/19)
+
 - [ ] Authentication and session management.
 - [ ] User roles, connection-scoped permissions and audit trail.
 - [ ] Security tests and threat model; prohibit unauthenticated public exposure.

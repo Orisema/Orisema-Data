@@ -4,7 +4,7 @@
 
 Orisema Data is an open source, Rust-powered web database management and SQL client. This project is the continuation of **RustDB**, preserving its Git history and existing implementation.
 
-> **Status:** experimental, single-operator local application. **No authentication, RBAC or audit trail. Do not expose to the Internet or use production credentials.** See [SECURITY.md](SECURITY.md).
+> **Status:** experimental, single-operator local application. **No HTTP authentication, RBAC or general audit trail. Do not expose to the Internet or use production credentials.** See [SECURITY.md](SECURITY.md).
 
 ## Current capabilities (implemented in RustDB v0.2)
 
@@ -51,6 +51,9 @@ See [docs/rebranding.md](docs/rebranding.md), [docs/roadmap.md](docs/roadmap.md)
 **AGPL-3.0-only** (unchanged). See [LICENSE](LICENSE). Orisema Infrastructure uses a separate Apache-2.0 license; communicating over an API does not require combining the codebases.
 
 ## Security and contributing
+
+[Local administrator initialization](docs/admin-init.md) is optional during Phase 1.1-A.
+Creating the account does not protect the API or enable login.
 
 [Phase 1 security RFC](docs/rfcs/0001-phase-1-security.md) is a proposal. Keep the current installation local and single-operator.
 

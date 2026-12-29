@@ -1,7 +1,10 @@
 # Security policy
 
 Orisema Data v0.2 is an experimental, single-operator local application. It is **not
-production-ready** and has no authentication, users, RBAC or audit trail.
+production-ready** and has no HTTP authentication, RBAC or general audit trail.
+[Local bootstrap](docs/admin-init.md) stores the first administrator and one event.
+It does not restrict HTTP access. Protect internal database access and backups,
+which now also contain password hashes.
 
 ## Reporting vulnerabilities
 

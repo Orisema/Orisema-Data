@@ -192,6 +192,14 @@ class Rehearsal:
                 with self.server(image, host, new_key() if wrong else self.key) as app:
                     self.verify(app, rows, wrong)
                 require(self.snapshot(db) == baseline, f"{label}: credentials changed")
+                if image == candidate:
+                    pending = self.sql(db, """
+                        SELECT initialized_at IS NULL
+                            AND NOT EXISTS (SELECT FROM local_accounts)
+                            AND NOT EXISTS (SELECT FROM local_security_events)
+                        FROM installation_state WHERE singleton
+                    """)
+                    require(pending == b"t\n", f"{label}: expected pending administrator setup")
                 print(f"{label} passed", flush=True)
 
 

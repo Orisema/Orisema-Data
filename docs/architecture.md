@@ -19,11 +19,13 @@ The application composition root selects the driver. Future agent dispatch can i
 the same contract without changing the browser's response model. Agent transport and
 cancellation are deliberately not implemented.
 
-The internal database must be separate from databases queried by users. Only encrypted
-passwords are persisted; public connection DTOs do not contain the encrypted field.
+The internal database must be separate from databases queried by users. Target passwords are encrypted at rest and public connection DTOs do not contain the encrypted field.
 Migrations run automatically before the server accepts requests.
 
-No authentication, RBAC or audit trail is implemented in v0.2. Listen on loopback and use only on a trusted
+The [local bootstrap command](admin-init.md) writes an Argon2id password hash,
+an installation marker and one event in a single transaction. It starts no HTTP
+listener. No HTTP authentication, RBAC or general audit trail is implemented.
+Listen on loopback and use only on a trusted
 workstation. CORS is not authentication. Do not expose this service publicly.
 
 ## Query lifecycle

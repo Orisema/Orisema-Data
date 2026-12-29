@@ -45,10 +45,37 @@ async fn postgres_api_lifecycle() -> Result<(), Box<dyn std::error::Error>> {
     let url = std::env::var("RUSTDB_TEST_DATABASE_URL")?;
     let pool = sqlx::PgPool::connect(&url).await?;
     sqlx::migrate!("../../migrations").run(&pool).await?;
+    let schema = format!("inventory_{}", uuid::Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&pool)
+        .await?;
+    let inventory = sqlx::PgPool::connect_with(
+        url.parse::<sqlx::postgres::PgConnectOptions>()?
+            .options([("search_path", schema.as_str())]),
+    )
+    .await?;
+    sqlx::migrate!("../../migrations").run(&inventory).await?;
+    let operator = uuid::Uuid::new_v4();
+    let phc = "$argon2id$fixture";
+    sqlx::query("INSERT INTO local_accounts(id,username,password_phc) VALUES($1,'operator',$2)")
+        .bind(operator)
+        .bind(phc)
+        .execute(&inventory)
+        .await?;
+    sqlx::query("INSERT INTO local_inventory_operator(account_id) VALUES($1)")
+        .bind(operator)
+        .execute(&inventory)
+        .await?;
+    sqlx::query("UPDATE installation_state SET initialized_at=now()")
+        .execute(&inventory)
+        .await?;
+    let (deadline, rx) =
+        tokio::sync::watch::channel(Some(std::time::Instant::now() + Duration::from_secs(300)));
+    let permit = crate::auth::WritePermit::fixture(operator, phc, rx);
     let options = url.parse::<sqlx::postgres::PgConnectOptions>()?;
     let password = std::env::var("RUSTDB_TEST_PASSWORD").unwrap_or_default();
     let service = Arc::new(Service {
-        repository: Repository(pool.clone()),
+        repository: Repository(inventory.clone(), Some(permit)),
         credentials: Credentials::new(&STANDARD.encode([9; 32]))?,
         driver: Arc::new(PostgresDriver {
             connect_timeout: Duration::from_secs(5),
@@ -72,7 +99,7 @@ async fn postgres_api_lifecycle() -> Result<(), Box<dyn std::error::Error>> {
     let stored: String =
         sqlx::query_scalar("SELECT encrypted_password FROM connections WHERE id=$1")
             .bind(id.parse::<uuid::Uuid>()?)
-            .fetch_one(&pool)
+            .fetch_one(&inventory)
             .await?;
     assert!(stored.starts_with("v1:"));
     assert_ne!(stored, password);
@@ -291,6 +318,31 @@ async fn postgres_api_lifecycle() -> Result<(), Box<dyn std::error::Error>> {
         request(&app, "GET", &path, Value::Null).await?.0,
         StatusCode::NOT_FOUND
     );
+    // A denied commit must roll back both INSERT and DELETE, even after the DML ran.
+    let input: crate::models::ConnectionInput = serde_json::from_value(
+        json!({"name":"rollback","database_type":"postgresql","host":"localhost","port":5432,"database_name":"target","username":"test","password":"synthetic"}),
+    )?;
+    let id = uuid::Uuid::new_v4();
+    service.repository.save(id, &input, "fixture", true).await?;
+    for limit in [Some(std::time::Instant::now()), None] {
+        deadline.send_replace(limit);
+        assert!(matches!(
+            service.repository.delete(id).await,
+            Err(crate::error::AppError::Unauthorized)
+        ));
+        assert!(matches!(
+            service
+                .repository
+                .save(uuid::Uuid::new_v4(), &input, "fixture", true)
+                .await,
+            Err(crate::error::AppError::Unauthorized)
+        ));
+        assert_eq!(service.repository.list().await?.len(), 1);
+    }
+    inventory.close().await;
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&pool)
+        .await?;
     pool.close().await;
     Ok(())
 }
@@ -324,7 +376,7 @@ async fn https_login_contract() -> Result<(), Box<dyn std::error::Error>> {
         .execute(&pool)
         .await?;
     let service = Arc::new(Service {
-        repository: Repository(pool.clone()),
+        repository: Repository(pool.clone(), None),
         credentials: Credentials::new(&STANDARD.encode([8; 32]))?,
         driver: Arc::new(PostgresDriver {
             connect_timeout: Duration::from_secs(2),
@@ -440,6 +492,70 @@ async fn https_login_contract() -> Result<(), Box<dyn std::error::Error>> {
             401
         );
     }
+    // Pause an authenticated request after admission, then log out from a second request.
+    sqlx::query("UPDATE local_accounts SET is_admin=false WHERE username='alice'")
+        .execute(&pool)
+        .await?;
+    sqlx::query("INSERT INTO local_inventory_operator(account_id) SELECT id FROM local_accounts WHERE username='alice'").execute(&pool).await?;
+    let pre = send("GET", "/auth/csrf", "", "", Value::Null).await?;
+    let cookie = pre.headers()[SET_COOKIE]
+        .to_str()?
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let body: Value = serde_json::from_slice(&to_bytes(pre.into_body(), 4096).await?)?;
+    let login = send(
+        "POST",
+        "/auth/login",
+        &cookie,
+        body["csrf"].as_str().unwrap(),
+        json!({"username":"alice","password":password}),
+    )
+    .await?;
+    assert_eq!(login.status(), 200);
+    let session = login.headers()[SET_COOKIE]
+        .to_str()?
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let body: Value = serde_json::from_slice(&to_bytes(login.into_body(), 4096).await?)?;
+    let csrf = body["csrf"].as_str().unwrap();
+    let (admitted, started) = tokio::sync::oneshot::channel();
+    let (resume, waiting) = tokio::sync::oneshot::channel::<()>();
+    let stream = futures_util::stream::once(async move {
+        let _ = admitted.send(());
+        let _ = waiting.await;
+        Ok::<_,std::io::Error>(json!({"name":"late","database_type":"postgresql","host":"localhost","port":5432,"database_name":"target","username":"test","password":"synthetic"}).to_string())
+    });
+    let pending = tokio::spawn(
+        app.clone().oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/connections")
+                .header("cookie", &session)
+                .header("X-CSRF-Token", csrf)
+                .header("Content-Type", "application/json")
+                .body(Body::from_stream(stream))?,
+        ),
+    );
+    tokio::time::timeout(Duration::from_secs(5), started).await??;
+    assert_eq!(
+        send("POST", "/auth/logout", &session, csrf, Value::Null)
+            .await?
+            .status(),
+        204
+    );
+    let response = tokio::time::timeout(Duration::from_secs(5), pending).await???;
+    assert_eq!(response.status(), 401);
+    assert!(resume.send(()).is_err());
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM connections")
+            .fetch_one(&pool)
+            .await?,
+        0
+    );
     pool.close().await;
     sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
         .execute(&root)

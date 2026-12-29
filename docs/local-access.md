@@ -39,8 +39,12 @@ Restart clears both. Login replaces the browser session, using a new random
 HttpOnly, SameSite=Strict and Path=/ without Domain. Sessions expire after
 15 minutes idle or 8 hours total. Log out before switching profiles.
 Five failures in 15 minutes trigger a 30-second delay, doubling up to 15 minutes.
+The penalty stays at that cap until successful login or 15 quiet minutes after the last delay ends.
 The whole workstation shares 30 attempts per five minutes and two Argon2 slots.
-After logout, check the outcome of any interrupted writes before retrying.
+Logout and expiration interrupt pending requests. Inventory changes recheck the
+session and lock the account and grant inside the transaction before commit.
+A commit already submitted to PostgreSQL or a target operation may have completed.
+Check the outcome of interrupted writes before retrying.
 
 The HTTPS origin does not import the old HTTP browser storage. SQL history,
 tabs and saved queries remain in the local browser profile after logout.

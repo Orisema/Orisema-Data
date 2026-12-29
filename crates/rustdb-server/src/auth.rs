@@ -20,7 +20,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{Mutex, Semaphore, watch};
 use tower::ServiceExt;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
@@ -77,16 +77,27 @@ fn check(h: &HeaderMap, raw: &str) -> Result<(), Code> {
 struct Attempts {
     failures: VecDeque<Instant>,
     blocked: Option<Instant>,
+    level: usize,
 }
 impl Attempts {
     fn fail(&mut self, now: Instant) {
-        self.failures.retain(|t| now.duration_since(*t) < IDLE);
-        self.failures.push_back(now);
-        if self.failures.len() >= 5 {
-            self.blocked = Some(
-                now + Duration::from_secs((30u64 << ((self.failures.len() - 5).min(5))).min(900)),
-            );
+        const DELAYS: [u64; 6] = [30, 60, 120, 240, 480, 900];
+        if self.level == 0 {
+            self.failures.retain(|t| now.duration_since(*t) < IDLE);
+            self.failures.push_back(now);
+            if self.failures.len() < 5 {
+                return;
+            }
+            self.failures.clear();
         }
+        self.blocked = Some(now + Duration::from_secs(DELAYS[self.level]));
+        self.level = (self.level + 1).min(DELAYS.len() - 1);
+    }
+    // Keep escalation for a full quiet window after the last penalty ends.
+    fn recent(&self, now: Instant) -> bool {
+        self.blocked
+            .or_else(|| self.failures.back().copied())
+            .is_some_and(|t| now.saturating_duration_since(t) < IDLE)
     }
     fn limited(&self, now: Instant) -> bool {
         self.blocked.is_some_and(|until| now < until)
@@ -105,19 +116,14 @@ impl Store {
             if s.valid(now) {
                 true
             } else {
-                s.queries.stop();
+                s.revoke();
                 false
             }
         });
         self.challenges
             .retain(|_, t| now.duration_since(*t) < SHORT);
         self.global.retain(|t| now.duration_since(*t) < SHORT);
-        self.attempts.retain(|_, a| {
-            a.limited(now)
-                || a.failures
-                    .back()
-                    .is_some_and(|t| now.duration_since(*t) < IDLE)
-        });
+        self.attempts.retain(|_, a| a.recent(now));
     }
     fn reserve(&mut self, name: Key, now: Instant) -> Result<(), Code> {
         self.prune(now);
@@ -141,10 +147,73 @@ struct Session {
     last: Instant,
     app: Router,
     queries: ActiveQueries,
+    deadline: watch::Sender<Option<Instant>>,
 }
 impl Session {
+    fn revoke(&self) {
+        self.deadline.send_replace(None);
+        self.queries.stop();
+    }
+    async fn cancelled(&self) {
+        let mut changes = self.deadline.subscribe();
+        loop {
+            let Some(until) = *changes.borrow_and_update() else {
+                return;
+            };
+            if Instant::now() >= until {
+                return;
+            }
+            tokio::select! {
+                _=tokio::time::sleep_until(until.into())=>{},
+                _=changes.changed()=>{},
+            }
+        }
+    }
+
     fn valid(&self, now: Instant) -> bool {
         now.duration_since(self.created) < LIFE && now.duration_since(self.last) < IDLE
+    }
+}
+#[derive(Clone)]
+pub struct WritePermit {
+    id: Uuid,
+    credential: Key,
+    valid_until: watch::Receiver<Option<Instant>>,
+}
+impl WritePermit {
+    #[cfg(test)]
+    pub fn fixture(id: Uuid, phc: &str, valid_until: watch::Receiver<Option<Instant>>) -> Self {
+        Self {
+            id,
+            credential: key(phc),
+            valid_until,
+        }
+    }
+
+    pub async fn check(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ) -> Result<(), crate::error::AppError> {
+        // Serialize credential and grant changes with the inventory commit.
+        let phc: Option<String> = sqlx::query_scalar(
+            "SELECT a.password_phc FROM local_accounts a
+             JOIN local_inventory_operator o ON o.account_id=a.id
+             CROSS JOIN installation_state i
+             WHERE a.id=$1 AND a.enabled AND NOT a.is_admin AND i.initialized_at IS NOT NULL
+             FOR SHARE OF a,o,i",
+        )
+        .bind(self.id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if phc.is_none_or(|p| key(&p) != self.credential)
+            || self
+                .valid_until
+                .borrow()
+                .is_none_or(|until| Instant::now() >= until)
+        {
+            return Err(crate::error::AppError::Unauthorized);
+        }
+        Ok(())
     }
 }
 struct Auth {
@@ -271,23 +340,32 @@ async fn login(State(a): Shared, h: HeaderMap, Json(input): Json<Login>) -> Repl
     let mut service = (*a.service).clone();
     service.active_queries = ActiveQueries::default();
     let queries = service.active_queries.clone();
+    let (deadline, valid_until) = watch::channel(None);
+    let credential = key(&encoded);
+    service.repository.1 = Some(WritePermit {
+        id,
+        credential,
+        valid_until,
+    });
     let app = api::router(Arc::new(service), a.max);
     let mut store = a.store.lock().await;
     store.attempts.remove(&name);
     if let Some(raw) = cookie(&h, SESSION)
         && let Some(old) = store.sessions.remove(&key(raw))
     {
-        old.queries.stop();
+        old.revoke();
     }
     if store.sessions.len() >= 64 {
         return Err(Code::TOO_MANY_REQUESTS);
     }
     let now = Instant::now();
+    deadline.send_replace(Some(now + IDLE));
     store.sessions.insert(
         key(&raw),
         Session {
             id,
-            credential: key(&encoded),
+            credential,
+            deadline,
             admin,
             created: now,
             last: now,
@@ -320,7 +398,7 @@ impl Auth {
         let mut store = self.store.lock().await;
         if current.is_none_or(|phc| key(&phc) != s.credential) {
             store.sessions.remove(&k);
-            s.queries.stop();
+            s.revoke();
             return Err(Code::UNAUTHORIZED);
         }
         let now = Instant::now();
@@ -328,6 +406,9 @@ impl Auth {
         let active = store.sessions.get_mut(&k).ok_or(Code::UNAUTHORIZED)?;
         if touch {
             active.last = now;
+            active
+                .deadline
+                .send_replace(Some((now + IDLE).min(active.created + LIFE)));
         }
         Ok(s)
     }
@@ -347,7 +428,7 @@ async fn logout(State(a): Shared, h: HeaderMap) -> Reply {
         .sessions
         .remove(&key(raw))
         .ok_or(Code::UNAUTHORIZED)?;
-    s.queries.stop();
+    s.revoke();
     Ok((
         Code::NO_CONTENT,
         [(header::SET_COOKIE, set(SESSION, "", 0))],
@@ -364,7 +445,27 @@ async fn data(State(a): Shared, req: Request) -> Reply {
     if s.admin {
         return Err(Code::FORBIDDEN);
     }
-    let response = s.app.oneshot(req).await.unwrap_or_else(|e| match e {});
+    let operation = async {
+        // An upload may outlive the credentials checked when its headers arrived.
+        let (parts, body) = req.into_parts();
+        let bytes = axum::body::to_bytes(body, crate::api::MAX_BODY)
+            .await
+            .map_err(|_| Code::PAYLOAD_TOO_LARGE)?;
+        a.lookup(k, false).await?;
+        let req = Request::from_parts(parts, axum::body::Body::from(bytes));
+        Ok::<_, Code>(
+            s.app
+                .clone()
+                .oneshot(req)
+                .await
+                .unwrap_or_else(|e| match e {}),
+        )
+    };
+    let response = tokio::select! {
+        biased;
+        _=s.cancelled()=>{s.queries.stop();return Err(Code::UNAUTHORIZED)},
+        result=operation=>result?,
+    };
     a.lookup(k, false).await?;
     Ok(response)
 }
@@ -392,8 +493,59 @@ mod tests {
             store.reserve(key("other"), now + Duration::from_secs(30)),
             Err(Code::TOO_MANY_REQUESTS)
         );
-        store.reserve(name, now + IDLE).unwrap();
+        store
+            .reserve(name, now + IDLE + Duration::from_secs(30))
+            .unwrap();
         assert!(store.attempts.is_empty());
+    }
+    #[test]
+    fn progressive_delays_survive_the_initial_window_and_reset_after_quiet() {
+        let mut store = Store::default();
+        let name = key("operator");
+        let mut now = Instant::now();
+        for _ in 0..4 {
+            store.attempts.entry(name).or_default().fail(now);
+        }
+        for seconds in [30, 60, 120, 240, 480, 900, 900] {
+            store.reserve(name, now).unwrap();
+            store.attempts.entry(name).or_default().fail(now);
+            now += Duration::from_secs(seconds);
+            assert_eq!(
+                store.reserve(name, now - Duration::from_nanos(1)),
+                Err(Code::TOO_MANY_REQUESTS)
+            );
+            assert!(!store.attempts[&name].limited(now));
+        }
+        store.reserve(name, now + IDLE).unwrap();
+        assert!(!store.attempts.contains_key(&name));
+    }
+
+    #[tokio::test]
+    async fn pending_operation_observes_expiration_and_revocation() {
+        for expired in [true, false] {
+            let now = Instant::now();
+            let session = Session {
+                id: Uuid::new_v4(),
+                credential: key("test"),
+                admin: false,
+                created: now,
+                last: now,
+                app: Router::new(),
+                queries: ActiveQueries::default(),
+                deadline: watch::channel(Some(now + IDLE)).0,
+            };
+            let cancelled = session.cancelled();
+            tokio::pin!(cancelled);
+            assert!(futures_util::poll!(&mut cancelled).is_pending());
+            if expired {
+                session.deadline.send_replace(Some(now));
+            } else {
+                session.revoke();
+            }
+            tokio::time::timeout(Duration::from_secs(1), cancelled)
+                .await
+                .unwrap();
+        }
     }
     #[test]
     fn session_expiry_has_two_independent_bounds() {
@@ -406,6 +558,7 @@ mod tests {
             last: now,
             app: Router::new(),
             queries: ActiveQueries::default(),
+            deadline: watch::channel(Some(now + IDLE)).0,
         };
         assert!(s.valid(now));
         assert!(!s.valid(now + IDLE));

@@ -73,7 +73,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     sqlx::migrate!("../../migrations").run(&pool).await?;
     let service = Arc::new(service::Service {
-        repository: repository::Repository(pool),
+        repository: repository::Repository(pool, None),
         credentials,
         driver: Arc::new(postgres::PostgresDriver {
             connect_timeout: Duration::from_secs(config.connect_timeout),

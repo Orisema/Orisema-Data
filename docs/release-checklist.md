@@ -5,6 +5,7 @@ Orisema Data is an experimental, single-operator application. **Do not publish a
 ## Before tagging a release
 
 - [ ] GitHub Actions: Rust formatting, check, tests, Clippy, frontend checks and container build pass.
+- [ ] Both [frontend dependency audits](../CONTRIBUTING.md#frontend-dependency-audits) pass on the candidate commit.
 - [ ] Confirm the container image starts, serves `/api/v1/health` and serves the frontend.
 - [ ] Validate a fresh Compose installation with generated credentials on a trusted local machine.
 - [ ] Verify an upgrade from an existing RustDB installation with a tested PostgreSQL backup, unchanged `RUSTDB_ENCRYPTION_KEY` and existing volume mapping.

@@ -51,6 +51,29 @@ jobs:
         if: matrix.command == 'clippy'
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+  npm-audit:
+    name: npm audit / ${{ matrix.scope }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scope: full
+            flag: --include=dev
+          - scope: production
+            flag: --omit=dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Audit frontend lockfile
+        working-directory: frontend
+        run: npm audit --package-lock-only --audit-level=low ${{ matrix.flag }}
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

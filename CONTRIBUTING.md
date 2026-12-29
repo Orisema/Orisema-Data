@@ -24,6 +24,23 @@ cargo test --locked --workspace
 (cd frontend && npm ci && npm run lint && npm test && npm run build)
 ```
 
+### Frontend dependency audits
+
+From `frontend/`, run both checks with Node.js 24 and access to the npm registry.
+They read the committed lockfile without installing packages or applying fixes.
+
+```sh
+npm audit --package-lock-only --audit-level=low --include=dev
+npm audit --package-lock-only --audit-level=low --omit=dev
+```
+
+CI reports both results independently. Findings of low severity or higher fail
+the affected check. A registry error also fails the check. Review the advisory
+and dependency path before updating. Rerun both audits and the frontend checks
+after any lockfile change.
+
+### PostgreSQL integration tests
+
 Integration tests need a **disposable** PostgreSQL database. Set
 `RUSTDB_TEST_DATABASE_URL` and `RUSTDB_TEST_PASSWORD` (the target role's raw password;
 empty for isolated CI trust authentication), then run from the repository root:

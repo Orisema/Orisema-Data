@@ -61,4 +61,5 @@ Read [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [docs/a
 
 - Primary repository: [Orisema/Orisema-Data](https://github.com/Orisema/Orisema-Data).
 - Historical GitLab repository: `CasMaster/rustdb`.
+- [Frontend dependency audits](CONTRIBUTING.md#frontend-dependency-audits) check the full and production-only npm graphs independently on pull requests and pushes to `main`.
 - GitHub Actions runs Rust formatting, check, tests and Clippy, plus frontend lint, tests, production build and a [container upgrade and restore rehearsal](docs/upgrade-safety.md#automated-upgrade-rehearsal) on pull requests and pushes to `main`.

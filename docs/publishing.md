@@ -1,28 +1,30 @@
-# Publishing to GitLab
+# Publishing Orisema Data
 
-The public repository was created with explicit user authorization on 2026-08-28:
-https://gitlab.com/CasMaster/rustdb (project ID 85863107).
-The local `main` branch was pushed successfully and is the remote default branch.
-The remote `origin` uses HTTPS and Git Credential Manager; no token is embedded in its URL.
-The project description and all seven topics below were configured and verified through
-the public GitLab API on 2026-08-28.
+[Orisema/Orisema-Data](https://github.com/Orisema/Orisema-Data) on GitHub is the
+primary repository. The default branch is `main`. The GitLab project
+`CasMaster/rustdb` is the historical origin.
 
-For another installation, review the code and ensure no secrets are tracked, then create
-a **blank public** GitLab project named `rustdb` (without another README or license). Use:
+## Project metadata
 
-Description: Open source web-based database management and SQL client written in Rust.
+- **Description** — Experimental local PostgreSQL client and SQL workbench built with Rust and React.
+- **License** — AGPL-3.0-only.
+- **Packages** — `orisema-data-core`, `orisema-data-server` and `orisema-data-web`.
+- **Runtime compatibility** — Keep the existing image, service and volume names
+  and the original encryption key. See [upgrade safety](upgrade-safety.md).
 
-Topics: `rust`, `database`, `postgresql`, `sql`, `database-client`, `web`, `open-source`.
+## Before publishing
 
-```sh
-git status
-git ls-files .env
-git remote add origin git@gitlab.com:YOUR_NAMESPACE/rustdb.git
-git push -u origin main
-```
+1. Follow [the contribution workflow](../CONTRIBUTING.md). Review the diff for
+   secrets and local files. Keep credentials out of remote URLs and follow
+   [the security policy](../SECURITY.md) for private reports.
+2. After human review and merge, check [GitHub Actions](https://github.com/Orisema/Orisema-Data/actions/workflows/ci.yml)
+   on the exact candidate commit. CI builds the container without pushing it.
+3. Complete the [release checklist](release-checklist.md), including a clean
+   installation, backup restoration and an upgrade with existing encrypted connections.
+4. Match the proposed tag to the workspace and frontend versions and the
+   [changelog](../CHANGELOG.md). Include migration notes and the local-only,
+   single-operator limitations in the release description. Obtain maintainer
+   approval before tagging or publishing a GitHub release.
 
-Replace `YOUR_NAMESPACE`, use your normal SSH authentication and set `main` as the
-default branch in GitLab. Do not place a token in the remote URL or commit credentials.
-Confirm the project visibility and confidential vulnerability-reporting route. The
-pipeline checks/builds artifacts but does not publish container images. A suitable
-GitLab runner is required; local checks do not prove a remote pipeline has run.
+The application lacks authentication, RBAC and an audit trail. Keep it on a
+trusted workstation and never advertise it for shared or public deployments.

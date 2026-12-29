@@ -22,7 +22,7 @@ export function downloadCsv(result: QueryResult) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `rustdb-${new Date().toISOString().replaceAll(":", "-")}.csv`;
+  link.download = `orisema-data-${new Date().toISOString().replaceAll(":", "-")}.csv`;
   link.click();
   URL.revokeObjectURL(url);
 }

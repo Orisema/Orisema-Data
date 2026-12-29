@@ -1,26 +1,28 @@
 # Security policy
 
-RustDB v0.2 is an experimental, single-operator local application. It is **not
+Orisema Data v0.2 is an experimental, single-operator local application. It is **not
 production-ready** and has no authentication, users, RBAC or audit trail.
 
 ## Reporting vulnerabilities
 
-Do not publish credentials, exploit details or sensitive vulnerabilities in public
-issues. After the GitLab project exists, use a **confidential GitLab issue**, verifying
-the confidentiality setting before submitting. If this is unavailable, ask the
-maintainer for a private security contact without posting technical details. No
-security email address or response SLA has been established yet; do not assume one.
-Provide affected version, impact and a minimal reproduction using synthetic data.
+Keep vulnerability details, credentials and reproductions out of public issues,
+pull requests and discussions. On the [GitHub repository](https://github.com/Orisema/Orisema-Data),
+use **Security → Report a vulnerability** only if private reporting is available.
+Otherwise, ask a maintainer for a private contact without disclosing the issue.
+Wait for a confirmed private channel before sending any technical details.
+
+Include the affected version, impact and a minimal reproduction using synthetic data.
+No security email address or response SLA has been established.
 
 ## Deployment boundary
 
-- Bind to loopback. Never expose RustDB directly to the Internet. CORS and Host/Origin
+- Bind to loopback. Never expose Orisema Data directly to the Internet. CORS and Host/Origin
   validation are defense in depth, not authentication. Any local process able to reach
   this service can operate its saved connections.
 - Do not use privileged accounts or connect to production databases in this MVP.
-  A user of RustDB can choose target hosts and ports: access to RustDB is access to
+  A user of Orisema Data can choose target hosts and ports: access to Orisema Data is access to
   the server's network. Use firewall/egress restrictions and a trusted workstation.
-- Never expose a database to the Internet to make RustDB work. The Agent is not implemented.
+- Never expose a database to the Internet to make Orisema Data work. The Agent is not implemented.
 - Use a dedicated PostgreSQL account with only SELECT permissions for read-only connections.
   Do not grant superuser, filesystem/program execution or powerful extension functions.
 - TLS `verify_full` is the default for targets. TLS `disable` is an explicit local-only

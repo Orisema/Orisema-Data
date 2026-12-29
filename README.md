@@ -52,6 +52,8 @@ See [docs/rebranding.md](docs/rebranding.md), [docs/roadmap.md](docs/roadmap.md)
 
 ## Security and contributing
 
+For release preparation, see [publishing](docs/publishing.md).
+
 Read [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [docs/architecture.md](docs/architecture.md).
 
 
@@ -59,4 +61,4 @@ Read [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [docs/a
 
 - Primary repository: [Orisema/Orisema-Data](https://github.com/Orisema/Orisema-Data).
 - Historical GitLab repository: `CasMaster/rustdb`.
-- GitHub Actions runs Rust formatting, check, tests and Clippy, plus frontend lint, tests and build on pull requests and pushes to `main`.
+- GitHub Actions runs Rust formatting, check, tests and Clippy, plus frontend lint, tests, production build and a container build on pull requests and pushes to `main`.

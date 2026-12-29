@@ -325,8 +325,8 @@ export default function App() {
     <div className="app" data-theme={workbench.theme}>
       <header className="topbar">
         <div className="brand">
-          <span className="brand-icon">R</span>
-          <h1>Rust<span>DB</span></h1>
+          <span className="brand-icon" aria-hidden="true">O</span>
+          <h1>Orisema <span>Data</span></h1>
           <span className="version">v0.2</span>
         </div>
         <div className="connection-controls">
@@ -348,7 +348,7 @@ export default function App() {
             ))}
           </select>
           <button disabled={!current} onClick={() => setManager("edit")}>Editar</button>
-          <button onClick={() => setManager("new")}>＋ Nova conexão</button>
+          <button onClick={() => setManager("new")}>+ Nova conexão</button>
         </div>
       </header>
       <nav className="editor-tabs" aria-label="Abas de consulta">

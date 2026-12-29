@@ -1,5 +1,6 @@
 services:
   rustdb:
+    stop_signal: SIGINT
     image: localhost/rustdb:0.2
     build:
       context: .
@@ -20,6 +21,11 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
     security_opt:
       - no-new-privileges:true
     cap_drop:

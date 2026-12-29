@@ -5,8 +5,16 @@ use crate::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
-pub struct Repository(pub PgPool);
+#[derive(Clone)]
+pub struct Repository(pub PgPool, pub Option<crate::auth::WritePermit>);
 impl Repository {
+    async fn commit(&self, tx: sqlx::Transaction<'static, sqlx::Postgres>) -> Result<(), AppError> {
+        self.1
+            .as_ref()
+            .ok_or(AppError::Unauthorized)?
+            .commit(tx)
+            .await
+    }
     pub async fn list(&self) -> Result<Vec<ConnectionRecord>, AppError> {
         Ok(
             sqlx::query_as("SELECT * FROM connections ORDER BY name, id")
@@ -37,7 +45,8 @@ impl Repository {
             orisema_data_core::driver::SslMode::Disable => "disable",
             orisema_data_core::driver::SslMode::VerifyFull => "verify_full",
         };
-        sqlx::query_as(sql)
+        let mut tx = self.0.begin().await?;
+        let record = sqlx::query_as(sql)
             .bind(id)
             .bind(&input.name)
             .bind(&input.database_type)
@@ -48,20 +57,23 @@ impl Repository {
             .bind(encrypted)
             .bind(input.read_only)
             .bind(ssl)
-            .fetch_optional(&self.0)
+            .fetch_optional(&mut *tx)
             .await?
-            .ok_or(AppError::NotFound)
+            .ok_or(AppError::NotFound)?;
+        self.commit(tx).await?;
+        Ok(record)
     }
     pub async fn delete(&self, id: Uuid) -> Result<(), AppError> {
+        let mut tx = self.0.begin().await?;
         if sqlx::query("DELETE FROM connections WHERE id=$1")
             .bind(id)
-            .execute(&self.0)
+            .execute(&mut *tx)
             .await?
             .rows_affected()
             == 0
         {
             return Err(AppError::NotFound);
         }
-        Ok(())
+        self.commit(tx).await
     }
 }

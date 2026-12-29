@@ -6,6 +6,7 @@ use aes_gcm::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub struct Credentials(Aes256Gcm);
 impl Credentials {
     pub fn new(key: &str) -> Result<Self, AppError> {

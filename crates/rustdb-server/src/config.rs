@@ -35,7 +35,7 @@ impl Config {
             connect_timeout: number("RUSTDB_CONNECT_TIMEOUT_SECONDS", 5, 60)?,
             max_rows: number("RUSTDB_MAX_ROWS", 1000, 10000)? as usize,
             cors_origin: env::var("RUSTDB_CORS_ORIGIN")
-                .unwrap_or_else(|_| "http://localhost:5173".into()),
+                .unwrap_or_else(|_| "https://localhost:8080".into()),
         })
     }
 }

@@ -7,6 +7,8 @@ use orisema_data_core::driver::DriverError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
+    #[error("Session expired or revoked")]
+    Unauthorized,
     #[error("{0}")]
     Validation(&'static str),
     #[error("Connection not found")]
@@ -24,6 +26,7 @@ impl From<sqlx::Error> for AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, code) = match &self {
+            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
             Self::Validation(_) => (StatusCode::BAD_REQUEST, "invalid_input"),
             Self::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),

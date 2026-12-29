@@ -1,7 +1,6 @@
 # Local administrator bootstrap (Phase 1.1-A)
 
-**This command creates an account only. The HTTP API still has no login or
-authorization.** Keep the application on a trusted single-operator workstation.
+See [HTTPS login and operator enrollment](local-access.md). Keep the application on a trusted single-operator workstation.
 The account has no assigned target connections. There is no browser signup,
 password reset or recovery command in this increment.
 
@@ -61,5 +60,5 @@ If the installation is pending with no accounts or events, resolve the error
 and retry interactively. If state is inconsistent, the password is lost or the
 administrator is disabled, stop and consult the maintainer. Do not clear the
 marker, delete accounts, regenerate the encryption key or remove a volume.
-Keep a tested backup. Session enforcement and recovery require later Phase 1
+Keep a tested backup. Recovery and shared access require later Phase 1
 work and review before shared use.

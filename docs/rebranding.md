@@ -9,7 +9,7 @@ The repository has moved to GitHub. Runtime identifiers are not yet fully rename
 - Current version: `0.2.0`; license: `AGPL-3.0-only`.
 - Compose services, image, volume, environment variables, SQL migrations and configuration database currently use RustDB identifiers.
 - PostgreSQL client/editor features exist; instance provisioning and Orisema integration do not.
-- No authentication, RBAC or audit; do not deploy as public or multi-user service.
+- Local HTTPS login only, no general RBAC or audit; do not deploy as public or multi-user service.
 
 ## Safe stages
 

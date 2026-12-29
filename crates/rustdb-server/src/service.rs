@@ -7,10 +7,14 @@ use crate::{
 use orisema_data_core::driver::{
     ConnectionConfig, DatabaseDriver, DriverError, QueryResult, SslMode,
 };
-use std::{collections::HashMap, sync::Arc};
-use tokio::{sync::Mutex, task::AbortHandle};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+use tokio::task::AbortHandle;
 use uuid::Uuid;
 
+#[derive(Clone)]
 pub struct Service {
     pub repository: Repository,
     pub credentials: Credentials,
@@ -19,7 +23,12 @@ pub struct Service {
 }
 
 #[derive(Clone, Default)]
-pub struct ActiveQueries(Arc<Mutex<HashMap<Uuid, AbortHandle>>>);
+pub struct ActiveQueries(Arc<Mutex<Registry>>);
+#[derive(Default)]
+struct Registry {
+    closed: bool,
+    tasks: HashMap<Uuid, AbortHandle>,
+}
 
 impl Service {
     pub async fn execute_query(
@@ -31,17 +40,30 @@ impl Service {
     ) -> Result<QueryResult, AppError> {
         let target = self.target(connection_id).await?;
         let driver = Arc::clone(&self.driver);
-        let task = tokio::spawn(async move { driver.execute_query(&target, &sql, max_rows).await });
-        {
-            let mut active = self.active_queries.0.lock().await;
-            if active.contains_key(&query_id) {
-                task.abort();
+        let task = {
+            let mut registry = self
+                .active_queries
+                .0
+                .lock()
+                .map_err(|_| AppError::Internal)?;
+            if registry.closed {
+                return Err(DriverError::Cancelled.into());
+            }
+            if registry.tasks.contains_key(&query_id) {
                 return Err(AppError::Validation("query_id is already active"));
             }
-            active.insert(query_id, task.abort_handle());
-        }
+            let task =
+                tokio::spawn(async move { driver.execute_query(&target, &sql, max_rows).await });
+            registry.tasks.insert(query_id, task.abort_handle());
+            task
+        };
         let result = task.await;
-        self.active_queries.0.lock().await.remove(&query_id);
+        self.active_queries
+            .0
+            .lock()
+            .map_err(|_| AppError::Internal)?
+            .tasks
+            .remove(&query_id);
         match result {
             Ok(result) => result.map_err(Into::into),
             Err(error) if error.is_cancelled() => Err(DriverError::Cancelled.into()),
@@ -50,7 +72,9 @@ impl Service {
     }
 
     pub async fn cancel_query(&self, query_id: Uuid) -> bool {
-        if let Some(handle) = self.active_queries.0.lock().await.remove(&query_id) {
+        if let Ok(registry) = self.active_queries.0.lock()
+            && let Some(handle) = registry.tasks.get(&query_id)
+        {
             handle.abort();
             true
         } else {
@@ -96,5 +120,17 @@ impl Service {
                 _ => SslMode::VerifyFull,
             },
         })
+    }
+}
+
+impl ActiveQueries {
+    pub fn stop(&self) {
+        let Ok(mut registry) = self.0.lock() else {
+            return;
+        };
+        registry.closed = true;
+        for (_, task) in registry.tasks.drain() {
+            task.abort();
+        }
     }
 }

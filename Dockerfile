@@ -17,7 +17,7 @@ RUN cargo build --locked --release -j 2 -p orisema-data-server \
     && rm -rf /build/target /usr/local/cargo/registry
 
 FROM debian:bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 --create-home rustdb
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl openssl && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 --create-home rustdb
 WORKDIR /app
 COPY --from=backend /out/orisema-data-server /usr/local/bin/orisema-data-server
 COPY --from=web /build/frontend/dist /app/frontend/dist
@@ -25,5 +25,5 @@ COPY LICENSE /app/LICENSE
 USER 10001
 ENV RUSTDB_BIND_ADDRESS=0.0.0.0 RUSTDB_PORT=8080 RUSTDB_STATIC_DIR=/app/frontend/dist
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=3s CMD curl --fail --silent http://127.0.0.1:8080/api/v1/health || exit 1
+HEALTHCHECK --interval=30s --timeout=3s CMD curl --fail --silent --cacert "$RUSTDB_TLS_CERT_FILE" https://localhost:8080/api/v1/health || exit 1
 CMD ["orisema-data-server"]

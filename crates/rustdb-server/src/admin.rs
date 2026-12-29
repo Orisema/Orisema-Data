@@ -41,22 +41,16 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(&c))
 }
 
-fn password_hash(name: &str, password: &str, confirmation: &str) -> Result<String, InitError> {
+pub(crate) fn password_hash(
+    name: &str,
+    password: &str,
+    confirmation: &str,
+) -> Result<String, InitError> {
     let normalized = Zeroizing::new(password.nfc().collect::<String>());
     if !normalized.chars().eq(confirmation.nfc()) {
         return Err(InitError::Mismatch);
     }
-    let lower = Zeroizing::new(normalized.trim().to_lowercase());
-    if !(15..=128).contains(&normalized.chars().count())
-        || lower.is_empty()
-        || lower.as_str() == name
-        || lower.chars().all(|c| lower.starts_with(c))
-        || include_str!("common-passwords.txt")
-            .lines()
-            .any(|s| s == lower.as_str())
-    {
-        return Err(InitError::Password);
-    }
+    validate(name, &normalized)?;
     let params = Params::new(64 * 1024, 3, 1, None).map_err(|_| InitError::Hash)?;
     let mut bytes = [0u8; 16];
     OsRng
@@ -105,11 +99,11 @@ async fn initialize(pool: &PgPool, name: &str, phc: &str) -> Result<(), InitErro
     Ok(())
 }
 
-fn prompt() -> Result<(String, Zeroizing<String>), InitError> {
+fn prompt(label: &str) -> Result<(String, Zeroizing<String>), InitError> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Err(InitError::Terminal);
     }
-    eprint!("Administrator username: ");
+    eprint!("{label}");
     io::stderr().flush().map_err(|_| InitError::Terminal)?;
     let mut input = String::new();
     io::stdin()
@@ -130,15 +124,21 @@ fn prompt() -> Result<(String, Zeroizing<String>), InitError> {
     Ok((name.to_owned(), Zeroizing::new(hash)))
 }
 
-pub async fn init() -> Result<(), InitError> {
+pub async fn init(operator: bool) -> Result<(), InitError> {
     let url = std::env::var("RUSTDB_DATABASE_URL").map_err(|_| InitError::Database)?;
     let options = url
         .parse::<sqlx::postgres::PgConnectOptions>()?
         .disable_statement_logging();
     // Do not hold a database connection while waiting for input or hashing.
-    let (name, phc) = tokio::task::spawn_blocking(prompt)
-        .await
-        .map_err(|_| InitError::Hash)??;
+    let (name, phc) = tokio::task::spawn_blocking(move || {
+        prompt(if operator {
+            "Operator for ALL current and future connections, username: "
+        } else {
+            "Administrator username: "
+        })
+    })
+    .await
+    .map_err(|_| InitError::Hash)??;
     let pool = PgPoolOptions::new()
         .max_connections(1)
         .connect_with(options)
@@ -147,7 +147,109 @@ pub async fn init() -> Result<(), InitError> {
         .run(&pool)
         .await
         .map_err(|_| InitError::Database)?;
-    initialize(&pool, &name, &phc).await
+    if !operator {
+        return initialize(&pool, &name, &phc).await;
+    }
+    let mut tx = pool.begin().await?;
+    let id = Uuid::new_v4();
+    let added = sqlx::query(
+        "INSERT INTO local_accounts(id,username,password_phc)
+        SELECT $1,$2,$3 FROM installation_state WHERE singleton AND initialized_at IS NOT NULL
+        AND EXISTS (SELECT FROM local_accounts WHERE enabled AND is_admin)",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(phc.as_str())
+    .execute(&mut *tx)
+    .await?;
+    if added.rows_affected() != 1 {
+        return Err(InitError::Database);
+    }
+    sqlx::query("INSERT INTO local_inventory_operator(account_id) VALUES($1)")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO local_security_events(id,action,account_id) VALUES($1,'operator.init_all',$2)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub fn validate(name: &str, normalized: &str) -> Result<(), InitError> {
+    let lower = Zeroizing::new(normalized.trim().to_lowercase());
+    if !(15..=128).contains(&normalized.chars().count())
+        || lower.is_empty()
+        || lower.as_str() == name
+        || lower.chars().all(|c| lower.starts_with(c))
+        || include_str!("common-passwords.txt")
+            .lines()
+            .any(|s| s == lower.as_str())
+    {
+        return Err(InitError::Password);
+    }
+    Ok(())
+}
+
+pub async fn change() -> Result<(), InitError> {
+    use argon2::{PasswordHash, PasswordVerifier};
+    let (name, new) =
+        tokio::task::spawn_blocking(|| prompt("Username (enter NEW password next): "))
+            .await
+            .map_err(|_| InitError::Hash)??;
+    let current = Zeroizing::new(
+        rpassword::prompt_password("Current password: ").map_err(|_| InitError::Terminal)?,
+    );
+    let options = std::env::var("RUSTDB_DATABASE_URL")
+        .map_err(|_| InitError::Database)?
+        .parse::<sqlx::postgres::PgConnectOptions>()?
+        .disable_statement_logging();
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await?;
+    let (id, old): (Uuid, String) =
+        sqlx::query_as("SELECT id,password_phc FROM local_accounts WHERE username=$1 AND enabled")
+            .bind(name)
+            .fetch_one(&pool)
+            .await?;
+    let old = tokio::task::spawn_blocking(move || {
+        let normalized = Zeroizing::new(current.nfc().collect::<String>());
+        let parsed = PasswordHash::new(&old).map_err(|_| InitError::Hash)?;
+        Argon2::default()
+            .verify_password(normalized.as_bytes(), &parsed)
+            .map_err(|_| InitError::Hash)?;
+        Ok::<_, InitError>(old)
+    })
+    .await
+    .map_err(|_| InitError::Hash)??;
+    let mut tx = pool.begin().await?;
+    if sqlx::query(
+        "UPDATE local_accounts SET password_phc=$1 WHERE id=$2 AND password_phc=$3 AND enabled",
+    )
+    .bind(new.as_str())
+    .bind(id)
+    .bind(old)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        != 1
+    {
+        return Err(InitError::Database);
+    }
+    sqlx::query(
+        "INSERT INTO local_security_events(id,action,account_id) VALUES($1,'password.changed',$2)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 #[cfg(test)]

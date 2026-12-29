@@ -6,6 +6,8 @@ from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import secrets
 import subprocess
 import time
@@ -41,6 +43,9 @@ class Rehearsal:
         self.db_password = secrets.token_hex(24)
         self.reader_password = secrets.token_hex(24)
         self.key = new_key()
+        self.secure = False
+        self.csrf = ""
+        self.passwords = {user: secrets.token_urlsafe(24) for user in ("admin", "operator")}
 
     def run(self, *args, data=None, env=None):
         # Pass secrets by environment or stdin. Never print SQL, dumps or responses.
@@ -54,9 +59,15 @@ class Rehearsal:
     @contextmanager
     def container(self, image, alias, **env):
         options = [item for name in env for item in ("-e", name)]
+        command = []
+        if alias == "workbench" and self.secure:
+            command = ["sh", "-ec",
+                       "openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj /CN=localhost "
+                       "-addext subjectAltName=DNS:localhost -out /tmp/cert -keyout /tmp/key; "
+                       "exec orisema-data-server"]
         cid = self.run(
             "create", "--pull=never", "--network", self.network, "--network-alias", alias,
-            *options, image, env=env,
+            *options, image, *command, env=env,
         ).decode().strip()
         try:
             self.run("start", cid)
@@ -82,33 +93,82 @@ class Rehearsal:
         ) == b"", alias)
         return cid
 
-    def api(self, cid, path, method="GET", body=None, status=200):
+    def initialize(self, cid, user):
+        # Drive the actual protected terminal prompts without a CI credential bypass.
+        master, slave = pty.openpty()
+        command = "init" if user == "admin" else "init-all"
+        try:
+            with subprocess.Popen([self.engine, "exec", "-it", cid, "orisema-data-server",
+                                   user, command], stdin=slave, stdout=slave, stderr=slave) as proc:
+                try:
+                    for prompt, value in [(b"username: ", user), (b"Password: ", self.passwords[user]),
+                                          (b"Confirm password: ", self.passwords[user])]:
+                        output = b""
+                        while prompt not in output:
+                            require(select.select([master], [], [], 30)[0], "CLI prompt timeout")
+                            output += os.read(master, 4096)
+                        require(self.passwords[user].encode() not in output, "Password echoed")
+                        time.sleep(0.1)
+                        os.write(master, value.encode() + b"\n")
+                    require(proc.wait(timeout=60) == 0, "Account initialization failed")
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+        finally:
+            os.close(master)
+            os.close(slave)
+
+    def login(self, cid, user, password, status=200):
+        self.csrf = self.api(cid, "auth/csrf")["csrf"]
+        result = self.api(cid, "auth/login", "POST", {"username": user, "password": password}, status)
+        if status == 200:
+            require(result["csrf"] != self.csrf and result["admin"] == (user == "admin"),
+                    "Unexpected session")
+            self.csrf = result["csrf"]
+
+    def api(self, cid, path, method="GET", body=None, status=200, origin="https://localhost:8080"):
+
         payload = json.dumps(body).encode() if body is not None else None
         options = ["-H", "Content-Type: application/json", "--data-binary", "@-"] if payload else []
+        if self.secure:
+            options = ["--cacert", "/tmp/cert", "-b", "/tmp/jar", "-c", "/tmp/jar", "-K", "-"]
+            config = []
+            if method != "GET":
+                if origin:
+                    config.append("header = " + json.dumps("Origin: " + origin))
+                config.append("header = " + json.dumps("X-CSRF-Token: " + self.csrf))
+            if payload:
+                config.extend(['header = "Content-Type: application/json"',
+                               "data-binary = " + json.dumps(payload.decode())])
+            payload = ("\n".join(config) + "\n").encode()
         response = self.run(
             "exec", "-i", cid, "curl", "-sS", "--max-time", "10", "-X", method,
-            *options, "-w", "\\n%{http_code}", "http://127.0.0.1:8080/api/v1/" + path,
+            *options, "-w", "\\n%{http_code}", self.url + "/api/v1/" + path,
             data=payload,
         )
         raw, _, code = response.rpartition(b"\n")
         require(code == str(status).encode(), f"{method} {path}: unexpected HTTP status {code!r}")
         require(self.reader_password.encode() not in raw and b'encrypted_password' not in raw,
                 "Credential exposed in an API response")
-        return json.loads(raw)
+        return json.loads(raw) if raw else None
 
     @contextmanager
     def server(self, image, host, key):
+        self.secure = image == self.candidate
+        self.csrf = ""
+        self.url = "https://localhost:8080" if self.secure else "http://127.0.0.1:8080"
         with self.container(
-            image, "workbench",
+            image, "workbench", RUSTDB_TLS_CERT_FILE="/tmp/cert", RUSTDB_TLS_KEY_FILE="/tmp/key",
             RUSTDB_DATABASE_URL=f"postgresql://rustdb:{self.db_password}@{host}:5432/rustdb",
             RUSTDB_ENCRYPTION_KEY=key,
         ) as cid:
             wait_for(lambda: self.api(cid, "health") == {"status": "ok"}, "API")
-            page = self.run("exec", cid, "curl", "-fsS", "http://127.0.0.1:8080/")
+            tls = ["--cacert", "/tmp/cert"] if self.secure else []
+            page = self.run("exec", cid, "curl", "-fsS", *tls, self.url + "/")
             require(b'id="root"' in page, "Missing frontend")
             yield cid
             logs = self.run("logs", cid)
-            for value in (key, self.db_password, self.reader_password):
+            for value in (key, self.db_password, self.reader_password, *self.passwords.values()):
                 require(value.encode() not in logs, "Credential exposed in application logs")
 
     def snapshot(self, db):
@@ -155,6 +215,7 @@ class Rehearsal:
             require(error["error"]["code"] == "query_rejected", "Write was not rejected")
 
     def exercise(self, legacy, candidate):
+        self.candidate = candidate
         legacy_id = self.run("image", "inspect", "--format", "{{.Id}}", legacy)
         candidate_id = self.run("image", "inspect", "--format", "{{.Id}}", candidate)
         require(legacy_id != candidate_id, "Legacy and candidate image IDs must differ")
@@ -190,16 +251,35 @@ class Rehearsal:
                 ("Candidate recovery", candidate, "restored", restored, False),
             ]:
                 with self.server(image, host, new_key() if wrong else self.key) as app:
+                    if image == candidate:
+                        self.api(app, "connections", status=401)
+                        if not self.api(app, "auth/setup")["ready"]:
+                            pending = self.sql(db, """
+                                SELECT initialized_at IS NULL
+                                    AND NOT EXISTS (SELECT FROM local_accounts)
+                                    AND NOT EXISTS (SELECT FROM local_security_events)
+                                FROM installation_state WHERE singleton
+                            """)
+                            require(pending == b"t\n", "Expected pending administrator setup")
+                            for user in self.passwords:
+                                self.initialize(app, user)
+                        else:
+                            require(label == "Candidate recovery", "Unexpected existing accounts")
+                        self.login(app, "admin", self.passwords["admin"])
+                        self.api(app, "connections", status=403)
+                        self.api(app, "auth/logout", "POST", status=204)
+                        self.api(app, "auth/session", status=401)
+                        self.login(app, "operator", self.passwords["operator"])
+                        for origin in ("", "null", "https://other.invalid"):
+                            self.api(app, "auth/logout", "POST", status=403, origin=origin)
+                        current, self.csrf = self.csrf, "bad"
+                        self.api(app, "auth/logout", "POST", status=403)
+                        self.csrf = current
                     self.verify(app, rows, wrong)
+                    if image == candidate:
+                        self.api(app, "auth/logout", "POST", status=204)
+                        self.api(app, "connections", status=401)
                 require(self.snapshot(db) == baseline, f"{label}: credentials changed")
-                if image == candidate:
-                    pending = self.sql(db, """
-                        SELECT initialized_at IS NULL
-                            AND NOT EXISTS (SELECT FROM local_accounts)
-                            AND NOT EXISTS (SELECT FROM local_security_events)
-                        FROM installation_state WHERE singleton
-                    """)
-                    require(pending == b"t\n", f"{label}: expected pending administrator setup")
                 print(f"{label} passed", flush=True)
 
 

@@ -1,3 +1,8 @@
+let csrf = "";
+export function sessionToken(value: string) {
+  csrf = value;
+}
+
 export async function api<T>(
   path: string,
   method = "GET",
@@ -6,12 +11,16 @@ export async function api<T>(
 ): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
     method,
-    headers:
-      body === undefined ? undefined : { "Content-Type": "application/json" },
+    headers: {
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      ...(method === "GET" ? {} : { "X-CSRF-Token": csrf }),
+    },
+    mode: "same-origin",
     body: body === undefined ? undefined : JSON.stringify(body),
     signal,
   });
   if (!response.ok) {
+    if (response.status === 401) window.location.reload();
     const data = await response.json().catch(() => null);
     throw new ApiError(
       data?.error?.message ?? `Falha na requisição (${response.status})`,

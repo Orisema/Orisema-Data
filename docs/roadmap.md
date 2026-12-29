@@ -21,7 +21,8 @@ No promised dates. Checked items below track implemented work. See the [release 
 [Proposed security RFC](rfcs/0001-phase-1-security.md) · [Phase 1 tracker](https://github.com/Orisema/Orisema-Data/issues/19)
 
 - [x] [1.1-A — local administrator storage and bootstrap](admin-init.md).
-- [ ] Authentication and session management.
+- [x] [1.1-B — local HTTPS, login and single-process sessions](local-access.md).
+- [ ] Browser data isolation, access recovery and broader session lifecycle.
 - [ ] User roles, connection-scoped permissions and audit trail.
 - [ ] Security tests and threat model; prohibit unauthenticated public exposure.
 

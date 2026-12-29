@@ -13,6 +13,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 type AppState = State<Arc<Service>>;
 
+pub const MAX_BODY: usize = 128 * 1024;
 pub fn router(service: Arc<Service>, max_rows: usize) -> Router {
     Router::new()
         .route(
@@ -31,7 +32,7 @@ pub fn router(service: Arc<Service>, max_rows: usize) -> Router {
         .route("/connections/{id}/query", post(query))
         .route("/queries/{id}", axum::routing::delete(cancel_query))
         .layer(axum::Extension(max_rows))
-        .layer(DefaultBodyLimit::max(128 * 1024))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(service)
 }
 

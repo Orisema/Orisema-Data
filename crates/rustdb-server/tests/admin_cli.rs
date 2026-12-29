@@ -10,7 +10,7 @@ fn refuses_command_line_secrets_without_echoing_them() {
     assert!(output.stdout.is_empty());
     assert_eq!(
         String::from_utf8(output.stderr).unwrap().trim(),
-        "Usage: orisema-data-server [admin init]"
+        "Usage: orisema-data-server [admin init | operator init-all | passwd]"
     );
 }
 

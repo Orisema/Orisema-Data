@@ -24,7 +24,7 @@ Migrations run automatically before the server accepts requests.
 
 The [local bootstrap command](admin-init.md) writes an Argon2id password hash,
 an installation marker and one event in a single transaction. It starts no HTTP
-listener. No HTTP authentication, RBAC or general audit trail is implemented.
+listener. The [HTTPS boundary](local-access.md) requires a separate operator for data access.
 Listen on loopback and use only on a trusted
 workstation. CORS is not authentication. Do not expose this service publicly.
 
@@ -52,4 +52,4 @@ not an untrusted value that can be made safe merely by parameterization.
 The HTTP boundary validates Host and browser Origin to reduce cross-site localhost and
 DNS rebinding exposure, limits JSON bodies and concurrent handlers, and sanitizes
 framework errors. Logs record method/status/duration without paths, SQL or credentials.
-These controls do not restrict a local client that deliberately constructs requests.
+All data routes require a live session. The session owns its query cancellation registry.

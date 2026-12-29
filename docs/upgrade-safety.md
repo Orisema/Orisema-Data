@@ -35,7 +35,8 @@ See [rebranding.md](rebranding.md) and [architecture.md](architecture.md).
 The container job runs this test on pull requests and pushes to `main`. It builds
 the candidate first, then checks out the pre-rename RustDB server at
 `82fae3532482214f5d116547c67aac657600d251`. Keep this reference fixed when
-updating the candidate. Both revisions currently use PostgreSQL schema v2.
+updating the candidate. The legacy database has migrations 0001 and 0002. The candidate adds
+[local administrator storage](admin-init.md) in migration 0003.
 
 To reproduce from the repository root on Linux, use Python 3.9+, Git and Docker
 or Podman. Start with a clean checkout. Choose unused local image tags.

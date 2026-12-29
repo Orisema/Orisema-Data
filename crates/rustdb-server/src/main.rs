@@ -1,3 +1,4 @@
+mod admin;
 mod api;
 mod config;
 mod crypto;
@@ -16,6 +17,24 @@ use std::{sync::Arc, time::Duration};
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().ok();
+    let mut args = std::env::args_os().skip(1);
+    if let Some(command) = args.next() {
+        if command != "admin"
+            || args.next().as_deref() != Some(std::ffi::OsStr::new("init"))
+            || args.next().is_some()
+        {
+            eprintln!("Usage: orisema-data-server [admin init]");
+            std::process::exit(2);
+        }
+        if let Err(error) = admin::init().await {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        println!(
+            "Administrator initialized. HTTP access remains unauthenticated in this milestone."
+        );
+        return;
+    }
     tracing_subscriber::fmt()
         .json()
         .with_env_filter(

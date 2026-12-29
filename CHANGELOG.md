@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add local administrator storage and the one-time interactive
+  `orisema-data-server admin init` command. HTTP access remains unauthenticated.
+
 - Display Orisema Data in the workbench header. New CSV downloads use
   `orisema-data-<timestamp>.csv`. Update scripts that match `rustdb-*.csv`.
   Existing files, CSV content and browser workbench data are unchanged.
